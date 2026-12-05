@@ -2,10 +2,15 @@
 //! Experimental. Not to be used
 use crate::{
     interrupt::Trap,
-    register::hstatus,
-    register::{scause, sepc, sstatus},
+    register::vsstatus,
+    register::{hie, hip, hstatus},
+    register::{sepc, sstatus},
     result::{Error, Result},
     CoreInterruptNumber, ExceptionNumber, InterruptNumber,
+};
+
+pub use crate::interrupt::supervisor::{
+    cause, disable, disable_interrupt, enable, enable_interrupt, try_cause,
 };
 
 /// Interrupt
@@ -120,15 +125,14 @@ unsafe impl ExceptionNumber for Exception {
 
 /// Checks if a specific core interrupt source is enabled in the current hart (hypervisor mode).
 #[inline]
-pub fn is_interrupt_enabled<I: CoreInterruptNumber>(_interrupt: I) -> bool {
-    todo!() //hie::read().is_enabled(interrupt)
+pub fn is_hs_interrupt_enabled<I: CoreInterruptNumber>(interrupt: I) -> bool {
+    hie::read().is_enabled(interrupt)
 }
 
 /// Disables interrupts for a specific core interrupt source in the current hart (hypervisor mode).
 #[inline]
-pub fn disable_interrupt<I: CoreInterruptNumber>(_interrupt: I) {
-    // SAFETY: it is safe to disable an interrupt source
-    todo!() //hie::disable(interrupt);
+pub fn disable_hs_interrupt<I: CoreInterruptNumber>(interrupt: I) {
+    hie::disable(interrupt);
 }
 
 /// Enables interrupts for a specific core interrupt source in the current hart (hypervisor mode).
@@ -142,55 +146,30 @@ pub fn disable_interrupt<I: CoreInterruptNumber>(_interrupt: I) {
 /// Enabling interrupts might break critical sections or other synchronization mechanisms.
 /// Ensure that this is called in a safe context where interrupts can be enabled.
 #[inline]
-pub unsafe fn enable_interrupt<I: CoreInterruptNumber>(_interrupt: I) {
-    todo!() //hie::enable(interrupt);
+pub unsafe fn enable_hs_interrupt<I: CoreInterruptNumber>(interrupt: I) {
+    hie::enable(interrupt);
 }
 
 /// Checks if a specific core interrupt source is pending in the current hart (hypervisor mode).
 #[inline]
-pub fn is_interrupt_pending<I: CoreInterruptNumber>(_interrupt: I) -> bool {
-    todo!() //hip::read().is_pending(interrupt)
+pub fn is_hs_interrupt_pending<I: CoreInterruptNumber>(interrupt: I) -> bool {
+    hip::read().is_pending(interrupt)
 }
 
-/// Disables interrupts globally in the current hart (hypervisor mode).
-#[inline]
-pub fn disable() {
-    // SAFETY: It is safe to disable interrupts
-    unsafe { sstatus::clear_sie() }
-}
-
-/// Enables interrupts globally in the current hart (hypervisor mode).
+/// Enables guest interrupts in the current hart (hypervisor mode).
 ///
 /// # Note
 ///
-/// Only enabled interrupt sources will be triggered.
-/// To enable specific interrupt sources, use [`enable_interrupt`].
+/// Only enabled interrupt sources in `hie` will be triggered.
+/// To enable specific interrupt sources, use [`enable_hs_interrupt`].
 ///
 /// # Safety
 ///
 /// Enabling interrupts might break critical sections or other synchronization mechanisms.
 /// Ensure that this is called in a safe context where interrupts can be enabled.
 #[inline]
-pub unsafe fn enable() {
-    sstatus::set_sie()
-}
-
-/// Retrieves the cause of a trap in the current hart (hypervisor mode).
-///
-/// This function expects the target-specific interrupt and exception types.
-/// If the raw cause is not a valid interrupt or exception for the target, it returns an error.
-#[inline]
-pub fn try_cause<I: CoreInterruptNumber, E: ExceptionNumber>() -> Result<Trap<I, E>> {
-    scause::read().cause().try_into()
-}
-
-/// Retrieves the cause of a trap in the current hart (hypervisor mode).
-///
-/// This function expects the target-specific interrupt and exception types.
-/// If the raw cause is not a valid interrupt or exception for the target, it panics.
-#[inline]
-pub fn cause<I: CoreInterruptNumber, E: ExceptionNumber>() -> Trap<I, E> {
-    try_cause().unwrap()
+pub unsafe fn guest_enable() {
+    vsstatus::set_sie()
 }
 
 /// Execute closure `f` with interrupts disabled in the current hart (hypervisor mode).
@@ -234,38 +213,33 @@ where
 /// - This method is assumed to be called within an interrupt handler.
 /// - Make sure to clear the interrupt flag that caused the interrupt before calling
 ///   this method. Otherwise, the interrupt will be re-triggered before executing `f`.
-#[inline]
-pub unsafe fn nested<F, R>(f: F) -> R
-where
-    F: FnOnce() -> R,
-{
-    let sstatus = sstatus::read();
-    let hstatus = hstatus::read();
-    let sepc = sepc::read();
-
-    // enable interrupts to allow nested interrupts
-    enable();
-
-    let r = f();
-
-    // If the interrupts were inactive before our `enable` call, then re-disable
-    // them. Otherwise, keep them enabled
-    if !sstatus.sie() {
-        disable();
-    }
-
-    // Restore SSTATUS.SPIE, SSTATUS.SPP, and SEPC
-    if sstatus.spie() {
-        sstatus::set_spie();
-    }
-    if hstatus.spv() {
-        todo!(); // hstatus::set_spv(hstatus::SPV::Virtualization);
-    }
-    //hstatus::set_spv(hstatus.spv());
-    sepc::write(sepc);
-
-    r
-}
+//#[inline]
+//pub unsafe fn nested<F, R>(f: F) -> R
+//where
+//    F: FnOnce() -> R,
+//{
+//    let sstatus = sstatus::read();
+//    let sepc = sepc::read();
+//
+//    // enable interrupts to allow nested interrupts
+//    enable();
+//
+//    let r = f();
+//
+//    // If the interrupts were inactive before our `enable` call, then re-disable
+//    // them. Otherwise, keep them enabled
+//    if !sstatus.sie() {
+//        disable();
+//    }
+//
+//    // Restore SSTATUS.SPIE, SSTATUS.SPP, and SEPC
+//    if sstatus.spie() {
+//        sstatus::set_spie();
+//    }
+//    sepc::write(sepc);
+//
+//    r
+//}
 
 #[cfg(test)]
 mod test {

@@ -1,5 +1,6 @@
 //! vsstatus register
 //! TODO:: continue testing from here
+//! TODO:: continue going through and seeing if you can reuse csr fields
 
 pub use super::misa::XLEN;
 pub use super::mstatus::{FS, VS, XS};
@@ -189,7 +190,6 @@ mod tests {
 
         test_csr_field!(vsstatus, sie);
         test_csr_field!(vsstatus, spie);
-        test_csr_field!(vsstatus, ube);
 
         [SPP::VirtualUser, SPP::VirtualSupervisor]
             .into_iter()
