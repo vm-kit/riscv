@@ -1,6 +1,7 @@
 //! hstatus register
 
 pub use super::misa::XLEN;
+pub use super::mseccfg::PMM;
 pub use super::mstatus::{Endianness, GVA};
 
 use crate::bits::{bf_extract, bf_insert};
@@ -83,19 +84,22 @@ read_only_csr_field! {
 read_write_csr_field! {
     Hstatus,
     /// Supervisor Previous Virtualization
-    spv: 7,
+    spv,
+    SPV: [7:7],
 }
 
 read_write_csr_field! {
     Hstatus,
     /// Supervisor Previous Virtual Privilege
-    spvp: 8,
+    spvp,
+    SPVP: [8:8],
 }
 
 read_write_csr_field! {
     Hstatus,
     /// Hypervisor User HLV HLVX HSV Enable
-    hu: 9,
+    hu,
+    HU: [9:9],
 }
 
 read_write_csr_field! {
@@ -107,26 +111,30 @@ read_write_csr_field! {
 read_write_csr_field! {
     Hstatus,
     /// Virtual Trap Virtual Memory
-    vtvm: 20,
+    vtvm,
+    VTVM: [20:20],
 }
 
 read_write_csr_field! {
     Hstatus,
     /// Virtual Timeout Wait
-    vtw: 21,
+    vtw,
+    VTW: [21:21],
 }
 
 read_write_csr_field! {
     Hstatus,
     /// Virtual Trap SRET
-    vtsr: 22,
+    vtsr,
+    VTSR: [22:22],
 }
 
 #[cfg(not(target_arch = "riscv32"))]
 read_write_csr_field! {
     Hstatus,
     /// Hypervisor User Pointer Masking Mode
-    hupmm: [48:49],
+    hupmm,
+    PMM: [48:49],
 }
 
 impl Hstatus {
@@ -236,15 +244,55 @@ mod test {
 
     #[test]
     fn test_hstatus() {
-        let mut hstatus = Hstatus { bits: 0 };
-
-        test_csr_field!(hstatus, spv);
-        test_csr_field!(hstatus, spvp);
-        test_csr_field!(hstatus, hu);
-        test_csr_field!(hstatus, vtvm);
-        test_csr_field!(hstatus, vtw);
-        test_csr_field!(hstatus, vtsr);
-
+        #[cfg(not(target_arch = "riscv32"))]
+        {
+            let mut hstatus = Hstatus::from_bits(0);
+            test_csr_field!(hstatus, hupmm: PMM::Disabled);
+            test_csr_field!(hstatus, hupmm: PMM::EnabledXlen57);
+            test_csr_field!(hstatus, hupmm: PMM::EnabledXlen48);
+        }
+        [VTSR::TrapResumeInU, VTSR::TrapCapturedInHS]
+            .into_iter()
+            .for_each(|vtsr| {
+                let m = Hstatus::from_bits(vtsr.into_usize() << 22);
+                assert_eq!(m.vtsr(), vtsr);
+                assert_eq!(m.try_vtsr(), Ok(vtsr));
+            });
+        [VTW::IndefiniteWFI, VTW::TrapOnWFI]
+            .into_iter()
+            .for_each(|vtw| {
+                let m = Hstatus::from_bits(vtw.into_usize() << 21);
+                assert_eq!(m.vtw(), vtw);
+                assert_eq!(m.try_vtw(), Ok(vtw));
+            });
+        [VTVM::TrapMemoryDisabled, VTVM::TrapMemoryEnabled]
+            .into_iter()
+            .for_each(|vtvm| {
+                let m = Hstatus::from_bits(vtvm.into_usize() << 20);
+                assert_eq!(m.vtvm(), vtvm);
+                assert_eq!(m.try_vtvm(), Ok(vtvm));
+            });
+        [HU::HandlingOff, HU::HandlingOn]
+            .into_iter()
+            .for_each(|hu| {
+                let m = Hstatus::from_bits(hu.into_usize() << 9);
+                assert_eq!(m.hu(), hu);
+                assert_eq!(m.try_hu(), Ok(hu));
+            });
+        [SPVP::VirtualSupervisor, SPVP::VirtualUser]
+            .into_iter()
+            .for_each(|spvp| {
+                let m = Hstatus::from_bits(spvp.into_usize() << 8);
+                assert_eq!(m.spvp(), spvp);
+                assert_eq!(m.try_spvp(), Ok(spvp));
+            });
+        [SPV::NoVirtualization, SPV::Virtualization]
+            .into_iter()
+            .for_each(|spv| {
+                let m = Hstatus::from_bits(spv.into_usize() << 7);
+                assert_eq!(m.spv(), spv);
+                assert_eq!(m.try_spv(), Ok(spv));
+            });
         #[cfg(not(target_arch = "riscv32"))]
         {
             [XLEN::XLEN32, XLEN::XLEN64, XLEN::XLEN128]

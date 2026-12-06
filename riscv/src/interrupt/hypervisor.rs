@@ -1,137 +1,23 @@
-//! This is a WIP section
-//! Experimental. Not to be used
 use crate::{
-    interrupt::Trap,
-    register::vsstatus,
-    register::{hie, hip, hstatus},
-    register::{sepc, sstatus},
-    result::{Error, Result},
-    CoreInterruptNumber, ExceptionNumber, InterruptNumber,
+    register::{
+        hie, hip,
+        hstatus::{self, SPV},
+        sepc, sstatus,
+    },
+    CoreInterruptNumber,
 };
 
-pub use crate::interrupt::supervisor::{
-    cause, disable, disable_interrupt, enable, enable_interrupt, try_cause,
-};
-
-/// Interrupt
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[repr(usize)]
-pub enum Interrupt {
-    SupervisorSoft = 1,
-    VirtSupervisorSoft = 2,
-    SupervisorTimer = 5,
-    VirtSupervisorTimer = 6,
-    SupervisorExternal = 9,
-    VirtSupervisorExternal = 10,
-    SupervisorGuestExternal = 12,
-}
-
-/// SAFETY: `Interrupt` represents the standard RISC-V interrupts
-unsafe impl InterruptNumber for Interrupt {
-    const MAX_INTERRUPT_NUMBER: usize = Self::SupervisorGuestExternal as usize;
-
-    #[inline]
-    fn number(self) -> usize {
-        self as usize
-    }
-
-    #[inline]
-    fn from_number(value: usize) -> Result<Self> {
-        match value {
-            1 => Ok(Self::SupervisorSoft),
-            2 => Ok(Self::VirtSupervisorSoft),
-            5 => Ok(Self::SupervisorTimer),
-            6 => Ok(Self::VirtSupervisorTimer),
-            9 => Ok(Self::SupervisorExternal),
-            10 => Ok(Self::VirtSupervisorExternal),
-            12 => Ok(Self::SupervisorGuestExternal),
-            _ => Err(Error::InvalidVariant(value)),
-        }
-    }
-}
-
-/// SAFETY: `Interrupt` represents the standard RISC-V core interrupts
-unsafe impl CoreInterruptNumber for Interrupt {}
-
-/// Exception
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[repr(usize)]
-pub enum Exception {
-    InstructionMisaligned = 0,
-    InstructionFault = 1,
-    IllegalInstruction = 2,
-    Breakpoint = 3,
-    LoadMisaligned = 4,
-    LoadFault = 5,
-    StoreMisaligned = 6,
-    StoreFault = 7,
-    // User or Virtual User Environment Call
-    UserEnvCall = 8,
-    SupervisorEnvCall = 9,
-    // Virtual Supervisor Environment Call
-    GuestSupervisorEnvCall = 10,
-    InstructionPageFault = 12,
-    LoadPageFault = 13,
-    StorePageFault = 15,
-    SoftwareCheck = 18,
-    HardwareError = 19,
-    // 2 stage translation fault on instruction fetch
-    InstructionGuestFault = 20,
-    // 2 stage translation fault on memory load
-    LoadGuestFault = 21,
-    VirtualInstructionGuest = 22,
-    // 2 stage translation fault on memory store or atomic op
-    StoreGuestPageFault = 23,
-}
-
-/// SAFETY: `Exception` represents the standard RISC-V exceptions
-unsafe impl ExceptionNumber for Exception {
-    const MAX_EXCEPTION_NUMBER: usize = Self::StorePageFault as usize;
-
-    #[inline]
-    fn number(self) -> usize {
-        self as usize
-    }
-
-    #[inline]
-    fn from_number(value: usize) -> Result<Self> {
-        match value {
-            0 => Ok(Self::InstructionMisaligned),
-            1 => Ok(Self::InstructionFault),
-            2 => Ok(Self::IllegalInstruction),
-            3 => Ok(Self::Breakpoint),
-            4 => Ok(Self::LoadMisaligned),
-            5 => Ok(Self::LoadFault),
-            6 => Ok(Self::StoreMisaligned),
-            7 => Ok(Self::StoreFault),
-            8 => Ok(Self::UserEnvCall),
-            9 => Ok(Self::SupervisorEnvCall),
-            10 => Ok(Self::GuestSupervisorEnvCall),
-            12 => Ok(Self::InstructionPageFault),
-            13 => Ok(Self::LoadPageFault),
-            15 => Ok(Self::StorePageFault),
-            18 => Ok(Self::SoftwareCheck),
-            19 => Ok(Self::HardwareError),
-            20 => Ok(Self::InstructionGuestFault),
-            21 => Ok(Self::LoadGuestFault),
-            22 => Ok(Self::VirtualInstructionGuest),
-            23 => Ok(Self::StoreGuestPageFault),
-            _ => Err(Error::InvalidVariant(value)),
-        }
-    }
-}
+pub use crate::interrupt::supervisor::*;
 
 /// Checks if a specific core interrupt source is enabled in the current hart (hypervisor mode).
 #[inline]
-pub fn is_hs_interrupt_enabled<I: CoreInterruptNumber>(interrupt: I) -> bool {
+pub fn hs_is_interrupt_enabled<I: CoreInterruptNumber>(interrupt: I) -> bool {
     hie::read().is_enabled(interrupt)
 }
 
 /// Disables interrupts for a specific core interrupt source in the current hart (hypervisor mode).
 #[inline]
-pub fn disable_hs_interrupt<I: CoreInterruptNumber>(interrupt: I) {
+pub fn hs_disable_interrupt<I: CoreInterruptNumber>(interrupt: I) {
     hie::disable(interrupt);
 }
 
@@ -146,33 +32,18 @@ pub fn disable_hs_interrupt<I: CoreInterruptNumber>(interrupt: I) {
 /// Enabling interrupts might break critical sections or other synchronization mechanisms.
 /// Ensure that this is called in a safe context where interrupts can be enabled.
 #[inline]
-pub unsafe fn enable_hs_interrupt<I: CoreInterruptNumber>(interrupt: I) {
+pub unsafe fn hs_enable_interrupt<I: CoreInterruptNumber>(interrupt: I) {
     hie::enable(interrupt);
 }
 
 /// Checks if a specific core interrupt source is pending in the current hart (hypervisor mode).
 #[inline]
-pub fn is_hs_interrupt_pending<I: CoreInterruptNumber>(interrupt: I) -> bool {
+pub fn hs_is_interrupt_pending<I: CoreInterruptNumber>(interrupt: I) -> bool {
     hip::read().is_pending(interrupt)
 }
 
-/// Enables guest interrupts in the current hart (hypervisor mode).
-///
-/// # Note
-///
-/// Only enabled interrupt sources in `hie` will be triggered.
-/// To enable specific interrupt sources, use [`enable_hs_interrupt`].
-///
-/// # Safety
-///
-/// Enabling interrupts might break critical sections or other synchronization mechanisms.
-/// Ensure that this is called in a safe context where interrupts can be enabled.
-#[inline]
-pub unsafe fn guest_enable() {
-    vsstatus::set_sie()
-}
-
 /// Execute closure `f` with interrupts disabled in the current hart (hypervisor mode).
+/// This closure also provides the SPV bit to indicate if the trap came from VS/VU or HS modes.
 ///
 /// This method does not synchronise multiple harts, so it is not suitable for
 /// using as a critical section. See the `critical-section` crate for a cross-platform
@@ -181,16 +52,17 @@ pub unsafe fn guest_enable() {
 /// This crate provides an implementation for `critical-section` suitable for single-hart systems,
 /// based on disabling all interrupts. It can be enabled with the `critical-section-single-hart` feature.
 #[inline]
-pub fn free<F, R>(f: F) -> R
+pub fn hs_free<F, R>(f: F) -> R
 where
-    F: FnOnce() -> R,
+    F: FnOnce(SPV) -> R,
 {
     let sstatus = sstatus::read();
+    let hstatus = hstatus::read();
 
     // disable interrupts
     disable();
 
-    let r = f();
+    let r = f(hstatus.spv());
 
     // If the interrupts were active before our `disable` call, then re-enable
     // them. Otherwise, keep them disabled
@@ -202,10 +74,11 @@ where
 }
 
 /// Execute closure `f` with interrupts enabled in the current hart (hypervisor mode).
+/// This closure also provides the SPV bit to indicate if the trap came from VS/VU or HS modes.
 ///
 /// This method is assumed to be called within an interrupt handler, and allows
-/// nested interrupts to occur. After the closure `f` is executed, the [`hstatus`]
-/// and [`hepc`] registers are properly restored to their previous values.
+/// nested interrupts to occur. After the closure `f` is executed, the [`hstatus`], [`sstatus`],
+/// and [`sepc`] registers are properly restored to their previous values.
 ///
 /// # Safety
 ///
@@ -213,99 +86,33 @@ where
 /// - This method is assumed to be called within an interrupt handler.
 /// - Make sure to clear the interrupt flag that caused the interrupt before calling
 ///   this method. Otherwise, the interrupt will be re-triggered before executing `f`.
-//#[inline]
-//pub unsafe fn nested<F, R>(f: F) -> R
-//where
-//    F: FnOnce() -> R,
-//{
-//    let sstatus = sstatus::read();
-//    let sepc = sepc::read();
-//
-//    // enable interrupts to allow nested interrupts
-//    enable();
-//
-//    let r = f();
-//
-//    // If the interrupts were inactive before our `enable` call, then re-disable
-//    // them. Otherwise, keep them enabled
-//    if !sstatus.sie() {
-//        disable();
-//    }
-//
-//    // Restore SSTATUS.SPIE, SSTATUS.SPP, and SEPC
-//    if sstatus.spie() {
-//        sstatus::set_spie();
-//    }
-//    sepc::write(sepc);
-//
-//    r
-//}
+#[inline]
+pub unsafe fn hs_nested<F, R>(f: F) -> R
+where
+    F: FnOnce(SPV) -> R,
+{
+    let sstatus = sstatus::read();
+    let hstatus = hstatus::read();
+    let sepc = sepc::read();
 
-#[cfg(test)]
-mod test {
-    use super::*;
-    use Exception::*;
-    use Interrupt::*;
+    // enable interrupts to allow nested interrupts
+    enable();
 
-    #[test]
-    fn test_interrupt() {
-        assert_eq!(Interrupt::from_number(1), Ok(SupervisorSoft));
-        assert_eq!(Interrupt::from_number(2), Ok(VirtSupervisorSoft));
-        assert_eq!(Interrupt::from_number(3), Err(Error::InvalidVariant(3)));
-        assert_eq!(Interrupt::from_number(4), Err(Error::InvalidVariant(4)));
-        assert_eq!(Interrupt::from_number(5), Ok(SupervisorTimer));
-        assert_eq!(Interrupt::from_number(6), Ok(VirtSupervisorTimer));
-        assert_eq!(Interrupt::from_number(7), Err(Error::InvalidVariant(7)));
-        assert_eq!(Interrupt::from_number(8), Err(Error::InvalidVariant(8)));
-        assert_eq!(Interrupt::from_number(9), Ok(SupervisorExternal));
-        assert_eq!(Interrupt::from_number(10), Ok(VirtSupervisorExternal));
-        assert_eq!(Interrupt::from_number(11), Err(Error::InvalidVariant(11)));
-        assert_eq!(Interrupt::from_number(12), Ok(SupervisorGuestExternal));
+    let r = f(hstatus.spv());
 
-        assert_eq!(SupervisorSoft.number(), 1);
-        assert_eq!(SupervisorTimer.number(), 5);
-        assert_eq!(SupervisorExternal.number(), 9);
-
-        assert_eq!(
-            SupervisorGuestExternal.number(),
-            Interrupt::MAX_INTERRUPT_NUMBER
-        )
+    // If the interrupts were inactive before our `enable` call, then re-disable
+    // them. Otherwise, keep them enabled
+    if !sstatus.sie() {
+        disable();
     }
 
-    #[test]
-    fn test_exception() {
-        assert_eq!(Exception::from_number(0), Ok(InstructionMisaligned));
-        assert_eq!(Exception::from_number(1), Ok(InstructionFault));
-        assert_eq!(Exception::from_number(2), Ok(IllegalInstruction));
-        assert_eq!(Exception::from_number(3), Ok(Breakpoint));
-        assert_eq!(Exception::from_number(4), Ok(LoadMisaligned));
-        assert_eq!(Exception::from_number(5), Ok(LoadFault));
-        assert_eq!(Exception::from_number(6), Ok(StoreMisaligned));
-        assert_eq!(Exception::from_number(7), Ok(StoreFault));
-        assert_eq!(Exception::from_number(8), Ok(UserEnvCall));
-        assert_eq!(Exception::from_number(9), Ok(SupervisorEnvCall));
-        assert_eq!(Exception::from_number(10), Ok(GuestSupervisorEnvCall));
-        assert_eq!(Exception::from_number(11), Err(Error::InvalidVariant(11)));
-        assert_eq!(Exception::from_number(12), Ok(InstructionPageFault));
-        assert_eq!(Exception::from_number(13), Ok(LoadPageFault));
-        assert_eq!(Exception::from_number(14), Err(Error::InvalidVariant(14)));
-        assert_eq!(Exception::from_number(15), Ok(StorePageFault));
-        assert_eq!(Exception::from_number(16), Err(Error::InvalidVariant(16)));
-
-        assert_eq!(InstructionMisaligned.number(), 0);
-        assert_eq!(InstructionFault.number(), 1);
-        assert_eq!(IllegalInstruction.number(), 2);
-        assert_eq!(Breakpoint.number(), 3);
-        assert_eq!(LoadMisaligned.number(), 4);
-        assert_eq!(LoadFault.number(), 5);
-        assert_eq!(StoreMisaligned.number(), 6);
-        assert_eq!(StoreFault.number(), 7);
-        assert_eq!(UserEnvCall.number(), 8);
-        assert_eq!(SupervisorEnvCall.number(), 9);
-        assert_eq!(InstructionPageFault.number(), 12);
-        assert_eq!(LoadPageFault.number(), 13);
-        assert_eq!(StorePageFault.number(), 15);
-
-        assert_eq!(StorePageFault.number(), Exception::MAX_EXCEPTION_NUMBER)
+    // Restore SSTATUS.SPIE, SSTATUS.SPP, HSTATUS.SPV, and SEPC
+    if sstatus.spie() {
+        sstatus::set_spie();
     }
+    sstatus::set_spp(sstatus.spp());
+    hstatus::set_spv(hstatus.spv());
+    sepc::write(sepc);
+
+    r
 }
