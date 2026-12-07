@@ -6,14 +6,14 @@ struct SingleHartCriticalSection;
 set_impl!(SingleHartCriticalSection);
 
 unsafe impl Impl for SingleHartCriticalSection {
-    #[cfg(not(feature = "s-mode"))]
+    #[cfg(all(not(feature = "s-mode"), not(feature = "hs-mode")))]
     unsafe fn acquire() -> RawRestoreState {
         let mut mstatus: usize;
         core::arch::asm!("csrrci {}, mstatus, 0b1000", out(reg) mstatus);
         core::mem::transmute::<_, crate::register::mstatus::Mstatus>(mstatus).mie()
     }
 
-    #[cfg(feature = "s-mode")]
+    #[cfg(any(feature = "s-mode", feature = "hs-mode"))]
     unsafe fn acquire() -> RawRestoreState {
         let mut sstatus: usize;
         core::arch::asm!("csrrci {}, sstatus, 0b0010", out(reg) sstatus);
